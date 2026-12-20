@@ -1,0 +1,289 @@
+-- Checks for the RBAC layer. Every check prints PASS or raises and stops the
+-- run. Run by tests/run.sh after the fixture and the migrations are applied.
+--
+-- The data below is deliberately small: two Orgs, two Courses, three Runs, and
+-- one User per interesting position (learner, other learner, author, org admin,
+-- suspended learner, grievance officer, platform admin).
+
+\set ON_ERROR_STOP on
+
+CREATE FUNCTION pg_temp.ok(p_label text, p_cond boolean) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF p_cond IS NOT TRUE THEN
+    RAISE EXCEPTION 'FAIL %', p_label;
+  END IF;
+  RAISE NOTICE 'PASS %', p_label;
+END $$;
+
+-- Runs p_stmt and expects it to be refused. With p_state, only that SQLSTATE
+-- counts as the right refusal.
+CREATE FUNCTION pg_temp.refused(p_label text, p_stmt text, p_state text DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    EXECUTE p_stmt;
+  EXCEPTION WHEN OTHERS THEN
+    IF p_state IS NULL OR SQLSTATE = p_state THEN
+      RAISE NOTICE 'PASS %', p_label;
+      RETURN;
+    END IF;
+    RAISE EXCEPTION 'FAIL %: refused with % (%)', p_label, SQLSTATE, SQLERRM;
+  END;
+  RAISE EXCEPTION 'FAIL %: the statement was allowed', p_label;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- data
+-- ---------------------------------------------------------------------------
+
+INSERT INTO org (id, name, kind) VALUES
+  ('11111111-1111-1111-1111-111111111111', 'Org A', 'hei'),
+  ('22222222-2222-2222-2222-222222222222', 'Org B', 'hei');
+
+INSERT INTO course (id, org_id, code, slug, title) VALUES
+  ('a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 'a11', 'course-a', 'Course A'),
+  ('b1111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'b11', 'course-b', 'Course B');
+
+INSERT INTO run (id, course_id, org_id, code, name) VALUES
+  ('a1000000-0000-0000-0000-000000000001', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '001', 'Run A1'),
+  ('a1000000-0000-0000-0000-000000000002', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '002', 'Run A2'),
+  ('b1000000-0000-0000-0000-000000000001', 'b1111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '001', 'Run B1');
+
+INSERT INTO app_user (id, oidc_subject, email, legal_name, onboarding_ends_at) VALUES
+  ('10000000-0000-0000-0000-000000000001', 'sub-learner',    'learner@example.org',    'Learner',    now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000002', 'sub-other',      'other@example.org',      'Other',      now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000003', 'sub-author',     'author@example.org',     'Author',     now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000004', 'sub-orgadmin',   'orgadmin@example.org',   'Org Admin',  now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000005', 'sub-suspended',  'suspended@example.org',  'Suspended',  now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000006', 'sub-officer',    'officer@example.org',    'Officer',    now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000007', 'sub-platform',   'platform@example.org',   'Platform',   now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000009', 'sub-throwaway',  'throwaway@example.org',  'Throwaway',  now() + interval '7 days');
+
+UPDATE app_user SET status = 'suspended' WHERE id = '10000000-0000-0000-0000-000000000005';
+
+INSERT INTO enrolment (id, user_id, run_id, source) VALUES
+  ('e1000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'self'),
+  ('e1000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'a1000000-0000-0000-0000-000000000002', 'self'),
+  ('e1000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000009', 'b1000000-0000-0000-0000-000000000001', 'self');
+
+INSERT INTO role_grant (user_id, role_id, scope_type, scope_id) VALUES
+  ('10000000-0000-0000-0000-000000000001', (SELECT id FROM role WHERE name = 'learner'),  'run',      'a1000000-0000-0000-0000-000000000001'),
+  ('10000000-0000-0000-0000-000000000002', (SELECT id FROM role WHERE name = 'learner'),  'run',      'a1000000-0000-0000-0000-000000000002'),
+  ('10000000-0000-0000-0000-000000000003', (SELECT id FROM role WHERE name = 'author'),   'course',   'a1111111-1111-1111-1111-111111111111'),
+  ('10000000-0000-0000-0000-000000000004', (SELECT id FROM role WHERE name = 'org_admin'), 'org',     '11111111-1111-1111-1111-111111111111'),
+  ('10000000-0000-0000-0000-000000000005', (SELECT id FROM role WHERE name = 'learner'),  'run',      'a1000000-0000-0000-0000-000000000001'),
+  ('10000000-0000-0000-0000-000000000006', (SELECT id FROM role WHERE name = 'grievance_officer'), 'org', '11111111-1111-1111-1111-111111111111'),
+  ('10000000-0000-0000-0000-000000000007', (SELECT id FROM role WHERE name = 'platform_admin'), 'platform', NULL);
+
+-- An expired grant: the other learner held `learner` on Run A1 until yesterday.
+INSERT INTO role_grant (user_id, role_id, scope_type, scope_id, valid_from, valid_to) VALUES
+  ('10000000-0000-0000-0000-000000000002', (SELECT id FROM role WHERE name = 'learner'), 'run', 'a1000000-0000-0000-0000-000000000001',
+   now() - interval '30 days', now() - interval '1 day');
+
+INSERT INTO notice (user_id, kind, text) VALUES
+  ('10000000-0000-0000-0000-000000000001', 'account', 'Welcome'),
+  ('10000000-0000-0000-0000-000000000002', 'account', 'Welcome');
+
+INSERT INTO progress (enrolment_id, item_id, state) VALUES
+  ('e1000000-0000-0000-0000-000000000001', 'item-1', 'done'),
+  ('e1000000-0000-0000-0000-000000000002', 'item-1', 'done');
+
+-- ---------------------------------------------------------------------------
+-- the permission check
+-- ---------------------------------------------------------------------------
+
+SELECT pg_temp.ok('A1 a learner reads their own Run',
+  role_has('10000000-0000-0000-0000-000000000001', 'content.read', 'a1000000-0000-0000-0000-000000000001', NULL, NULL));
+
+SELECT pg_temp.ok('A2 a learner does not read another Run',
+  NOT role_has('10000000-0000-0000-0000-000000000001', 'content.read', 'a1000000-0000-0000-0000-000000000002', NULL, NULL));
+
+SELECT pg_temp.ok('A3 a Course-scoped author writes that Course''s Run',
+  access_check('10000000-0000-0000-0000-000000000003', 'run.write',
+    '[{"type":"run","id":"a1000000-0000-0000-0000-000000000001"},{"type":"course","id":"a1111111-1111-1111-1111-111111111111"},{"type":"org","id":"11111111-1111-1111-1111-111111111111"},{"type":"platform"}]'::jsonb));
+
+SELECT pg_temp.ok('A4 the same author cannot write another Org''s Run',
+  NOT access_check('10000000-0000-0000-0000-000000000003', 'run.write',
+    '[{"type":"run","id":"b1000000-0000-0000-0000-000000000001"},{"type":"course","id":"b1111111-1111-1111-1111-111111111111"},{"type":"org","id":"22222222-2222-2222-2222-222222222222"},{"type":"platform"}]'::jsonb));
+
+SELECT pg_temp.ok('A5 an Org grant covers a Run in that Org',
+  run_scope_has('10000000-0000-0000-0000-000000000004', 'run.write', 'a1000000-0000-0000-0000-000000000001'));
+
+SELECT pg_temp.ok('A6 an Org grant does not cover another Org',
+  NOT run_scope_has('10000000-0000-0000-0000-000000000004', 'run.write', 'b1000000-0000-0000-0000-000000000001'));
+
+SELECT pg_temp.ok('A7 an Org grant does not reach platform scope',
+  NOT access_check('10000000-0000-0000-0000-000000000004', 'user.read', '[{"type":"platform"}]'::jsonb));
+
+SELECT pg_temp.ok('A8 a platform grant reaches every scope',
+  access_check('10000000-0000-0000-0000-000000000007', 'setting.update',
+    '[{"type":"run","id":"b1000000-0000-0000-0000-000000000001"}]'::jsonb));
+
+SELECT pg_temp.ok('A9 a suspended User holds nothing',
+  NOT role_has('10000000-0000-0000-0000-000000000005', 'content.read', 'a1000000-0000-0000-0000-000000000001', NULL, NULL));
+
+SELECT pg_temp.ok('A10 an expired grant does not count',
+  NOT role_has('10000000-0000-0000-0000-000000000002', 'content.read', 'a1000000-0000-0000-0000-000000000001', NULL, NULL));
+
+SELECT pg_temp.ok('A11 a holder may hand out the role it holds role.grant for',
+  access_check('10000000-0000-0000-0000-000000000004', 'role.grant:author', '[{"type":"org","id":"11111111-1111-1111-1111-111111111111"}]'::jsonb));
+
+SELECT pg_temp.ok('A12 and may not hand out one it does not',
+  NOT access_check('10000000-0000-0000-0000-000000000004', 'role.grant:platform_admin', '[{"type":"org","id":"11111111-1111-1111-1111-111111111111"}]'::jsonb));
+
+SELECT pg_temp.ok('A13 a grievance officer handles their Org',
+  access_check('10000000-0000-0000-0000-000000000006', 'grievance.handle', '[{"type":"org","id":"11111111-1111-1111-1111-111111111111"}]'::jsonb));
+
+SELECT pg_temp.ok('A14 and not another Org',
+  NOT access_check('10000000-0000-0000-0000-000000000006', 'grievance.handle', '[{"type":"org","id":"22222222-2222-2222-2222-222222222222"}]'::jsonb));
+
+SELECT pg_temp.ok('A15 no caller means no permission',
+  NOT role_has(NULL, 'content.read', 'a1000000-0000-0000-0000-000000000001', NULL, NULL));
+
+SELECT pg_temp.ok('A16 GET /users/me/permissions expands roles into permissions',
+  (SELECT count(*) FROM user_permissions('10000000-0000-0000-0000-000000000001', ARRAY['content.read']) ) = 1);
+
+SELECT pg_temp.ok('A17 a suspended User gets an empty permission list',
+  (SELECT count(*) FROM user_permissions('10000000-0000-0000-0000-000000000005')) = 0);
+
+SELECT pg_temp.ok('A18 grievance_officer is seeded with grievance.handle',
+  EXISTS (SELECT 1 FROM role WHERE name = 'grievance_officer' AND permissions ? 'grievance.handle'));
+
+SELECT pg_temp.ok('A19 the forum permissions reached the learner role',
+  EXISTS (SELECT 1 FROM role WHERE name = 'learner' AND permissions ? 'post.read'));
+
+SELECT pg_temp.ok('A20 every role''s permissions match the permission grammar',
+  (SELECT count(*) FROM role WHERE NOT role_permissions_valid(permissions)) = 0);
+
+-- ---------------------------------------------------------------------------
+-- grants are append-only
+-- ---------------------------------------------------------------------------
+
+SELECT pg_temp.refused('G1 a second open grant for the same role and scope is refused',
+  $q$INSERT INTO role_grant (user_id, role_id, scope_type, scope_id)
+     VALUES ('10000000-0000-0000-0000-000000000001', (SELECT id FROM role WHERE name = 'learner'),
+             'run', 'a1000000-0000-0000-0000-000000000001')$q$,
+  '23505');
+
+INSERT INTO role_grant (id, user_id, role_id, scope_type, scope_id)
+  VALUES ('90000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000009',
+          (SELECT id FROM role WHERE name = 'learner'), 'run', 'a1000000-0000-0000-0000-000000000001');
+
+UPDATE role_grant SET valid_to = now() WHERE id = '90000000-0000-0000-0000-000000000001';
+
+DO $$
+BEGIN
+  INSERT INTO role_grant (user_id, role_id, scope_type, scope_id)
+  VALUES ('10000000-0000-0000-0000-000000000009', (SELECT id FROM role WHERE name = 'learner'),
+          'run', 'a1000000-0000-0000-0000-000000000001');
+  RAISE NOTICE 'PASS G2 ending a grant frees the slot for a new one';
+EXCEPTION WHEN OTHERS THEN
+  RAISE EXCEPTION 'FAIL G2: %', SQLERRM;
+END $$;
+
+SELECT pg_temp.refused('G3 an ended grant cannot be reopened',
+  $q$UPDATE role_grant SET valid_to = NULL WHERE id = '90000000-0000-0000-0000-000000000001'$q$,
+  '23514');
+
+SELECT pg_temp.refused('G4 a grant cannot be moved to another role',
+  $q$UPDATE role_grant SET role_id = (SELECT id FROM role WHERE name = 'author')
+      WHERE user_id = '10000000-0000-0000-0000-000000000009' AND valid_to IS NULL$q$,
+  '23514');
+
+-- ---------------------------------------------------------------------------
+-- row-level security, as the application role
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+
+SELECT pg_temp.ok('R1 with no caller set, the application role sees no enrolments',
+  (SELECT count(*) FROM enrolment) = 0);
+
+COMMIT;
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000001', true);
+
+SELECT pg_temp.ok('R2 a learner sees their own enrolment only',
+  (SELECT count(*) FROM enrolment) = 1
+  AND (SELECT bool_and(user_id = '10000000-0000-0000-0000-000000000001') FROM enrolment));
+
+SELECT pg_temp.ok('R3 a learner sees their own notice only',
+  (SELECT count(*) FROM notice) = 1);
+
+SELECT pg_temp.ok('R4 a learner sees their own progress only',
+  (SELECT count(*) FROM progress) = 1);
+
+SELECT pg_temp.ok('R5 a learner sees their own user row only',
+  (SELECT count(*) FROM app_user) = 1);
+
+SELECT pg_temp.ok('R6 a learner sees their own grants only',
+  (SELECT count(*) FROM role_grant) = 1);
+
+UPDATE enrolment SET status = 'withdrawn'
+ WHERE user_id = '10000000-0000-0000-0000-000000000002';
+
+SELECT pg_temp.ok('R7 a learner cannot end another User''s enrolment',
+  (SELECT count(*) FROM enrolment WHERE user_id = '10000000-0000-0000-0000-000000000002') = 0);
+
+SELECT pg_temp.refused('R8 a learner cannot enrol somebody else',
+  $q$INSERT INTO enrolment (user_id, run_id, source)
+     VALUES ('10000000-0000-0000-0000-000000000002', 'a1000000-0000-0000-0000-000000000001', 'self')$q$,
+  '42501');
+
+SELECT pg_temp.refused('R9 the application role cannot delete a grant',
+  $q$DELETE FROM role_grant$q$, '42501');
+
+SELECT pg_temp.refused('R10 the application role cannot write a notice',
+  $q$INSERT INTO notice (user_id, kind, text)
+     VALUES ('10000000-0000-0000-0000-000000000001', 'account', 'x')$q$, '42501');
+
+SELECT pg_temp.refused('R11 the application role cannot create a table',
+  $q$CREATE TABLE sneaky (id int)$q$, '42501');
+
+COMMIT;
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000004', true);
+
+SELECT pg_temp.ok('R12 an Org admin sees every enrolment in their Org',
+  (SELECT count(*) FROM enrolment) = 2
+  AND (SELECT bool_and(run_id <> 'b1000000-0000-0000-0000-000000000001') FROM enrolment));
+
+SELECT pg_temp.ok('R13 and none from another Org',
+  (SELECT count(*) FROM enrolment WHERE run_id = 'b1000000-0000-0000-0000-000000000001') = 0);
+
+COMMIT;
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000005', true);
+
+SELECT pg_temp.refused('R14 a suspended User cannot make themselves active again',
+  $q$UPDATE app_user SET status = 'active' WHERE id = '10000000-0000-0000-0000-000000000005'$q$,
+  '23514');
+
+COMMIT;
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000007', true);
+
+SELECT pg_temp.ok('R15 a platform admin with user.read sees every user',
+  (SELECT count(*) FROM app_user) = 8);
+
+COMMIT;
+
+BEGIN;
+SET LOCAL ROLE commons_worker;
+
+SELECT pg_temp.ok('R16 the worker sees every enrolment',
+  (SELECT count(*) FROM enrolment) = 3);
+
+SELECT pg_temp.ok('R17 the worker sees every user',
+  (SELECT count(*) FROM app_user) = 8);
+
+COMMIT;
