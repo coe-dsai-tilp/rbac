@@ -4,6 +4,22 @@ All notable changes to this repository. The format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `CORE_SRC=…/commons tests/run.sh`, which runs the checks against a real
+  `commons` checkout instead of the trimmed fixture.
+
+### Fixed
+
+- The checks run on the real Core schema. Each Run in `tests/rbac.sql` now
+  carries a revision naming the item its progress rows use; Core refuses
+  progress for an item outside the Run's latest revision, so the suite stopped
+  at its first progress insert on a real Core database.
+- `tests/fixture/core.sql` carries Core's revision-integrity guards, so the
+  fixture refuses the data Core refuses instead of accepting more.
+
 ## [0.1.0] - 2026-12-21
 
 First version. Team 1's RBAC layer for the course platform in
