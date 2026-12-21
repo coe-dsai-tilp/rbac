@@ -1,10 +1,17 @@
 #!/bin/sh
-# Apply the fixture and every migration to a throwaway PostgreSQL, run the
-# checks in this folder, then roll every migration back, prove the rollback
-# left nothing of this repository behind, and apply them again.
+# Apply Core (the fixture, or the real schema) and every migration to a
+# throwaway PostgreSQL, run the checks in this folder, then roll every migration
+# back, prove the rollback left nothing of this repository behind, and apply
+# them again.
 #
 #   tests/run.sh                     a throwaway cluster (needs initdb, pg_ctl)
 #   DATABASE_URL=… tests/run.sh      an existing, empty database
+#   CORE_SRC=…/commons tests/run.sh  the real Core schema instead of the fixture
+#
+# The fixture is a trimmed copy of Core. Run with CORE_SRC pointed at a
+# coe-dsai-tilp/commons checkout at the commit this repository is written
+# against, and the checks run on the real schema, which is the only place a
+# difference between the two shows up.
 #
 # The throwaway cluster needs the PostgreSQL server binaries. If they are not on
 # PATH, install them with `pip install pgserver`; this script finds them there.
@@ -43,9 +50,16 @@ psql_q() { psql -q -v ON_ERROR_STOP=1 -d "$url" "$@"; }
 up()   { awk '/^-- migrate:up/{f=1;next} /^-- migrate:down/{f=0} f' "$1"; }
 down() { awk '/^-- migrate:down/{f=1;next} f' "$1"; }
 
-echo "fixture"
-psql_q -f "$here/fixture/core.sql"
-psql_q -f "$here/fixture/seed_roles.sql"
+if [ -n "${CORE_SRC:-}" ]; then
+  echo "core ($CORE_SRC)"
+  for f in "$CORE_SRC"/src/migrations/*.sql; do
+    up "$f" | psql_q --single-transaction -f -
+  done
+else
+  echo "fixture"
+  psql_q -f "$here/fixture/core.sql"
+  psql_q -f "$here/fixture/seed_roles.sql"
+fi
 
 echo "apply"
 for f in "$root"/migrations/*.sql; do
