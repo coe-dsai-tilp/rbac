@@ -30,11 +30,15 @@ jobs:
       - uses: actions/checkout@v4
       # Core is coe-dsai-tilp/pgdb, src/core/migrations. The checks run on the
       # real Core schema, so a change there that breaks this layer shows up
-      # here. tests/run.sh finds it at ../pgdb.
+      # here. It is checked out at pgdb/ and passed to the script as CORE_SRC;
+      # beside a local clone, tests/run.sh finds it at ../pgdb instead.
       - uses: actions/checkout@v4
         with:
           repository: coe-dsai-tilp/pgdb
           ref: develop
           path: pgdb
       - name: Apply Core, apply, roll back, re-apply and check
+        # The checkout above puts Core at pgdb/ in the workspace, not beside it.
+        env:
+          CORE_SRC: ${{ github.workspace }}/pgdb
         run: sh tests/run.sh
