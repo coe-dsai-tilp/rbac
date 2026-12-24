@@ -1,8 +1,13 @@
--- The two runtime database roles.
+-- The limits on the two runtime database roles.
 --
--- Before this, one role (commons_app) did everything: the API and the workers
--- both connected as it, with default privileges on every table. One missed
--- check, or one injected statement in the API, reached every row.
+-- The roles are Core's: commons_app is created by Core's baseline and
+-- commons_worker by its 20261223190000_access_check migration (coe-dsai-tilp/pgdb,
+-- src/core/migrations). This file only takes away what neither may do, and a
+-- rollback must leave them as Core made them.
+--
+-- Before this split, one role (commons_app) did everything: the API and the
+-- workers both connected as it, with default privileges on every table. One
+-- missed check, or one injected statement in the API, reached every row.
 --
 --   commons_app     the API. Subject to row-level security. Reads and writes
 --                   the rows a request may touch: no DELETE, no DDL.
@@ -16,15 +21,6 @@
 
 -- migrate:up
 SET LOCAL lock_timeout = '5s';
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'commons_worker') THEN
-    CREATE ROLE commons_worker NOLOGIN;
-  END IF;
-END $$;
-
-GRANT USAGE ON SCHEMA public TO commons_worker;
 
 -- Neither runtime role may create anything.
 REVOKE CREATE ON SCHEMA public FROM commons_app, commons_worker;
@@ -50,6 +46,6 @@ EXCEPTION WHEN insufficient_privilege THEN
   RAISE NOTICE 'statement_timeout not reset: this role may not alter another role';
 END $$;
 
-GRANT CREATE ON SCHEMA public TO commons_app;
-REVOKE USAGE ON SCHEMA public FROM commons_worker;
--- commons_worker is cluster-wide and may be shared, so it stays.
+-- Nothing is re-granted here. Core never gave commons_app CREATE on the schema,
+-- so the down must not give it back either: a rollback would leave the
+-- application role able to create tables.
