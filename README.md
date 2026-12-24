@@ -13,10 +13,9 @@ form the other teams can take without waiting for a merge into `src/`.
 
 | Path | What it is |
 |---|---|
-| `migrations/` | Seven dbmate migrations, in the format of `commons/docs/conduct-migrations.md`. They apply on top of the Core schema. |
-| `tests/fixture/` | A trimmed copy of the Core tables this layer touches, plus the platform's role seed. It exists only so the tests run on their own. |
+| `migrations/` | Six dbmate migrations, in the format of `commons/docs/conduct-migrations.md`. They apply on top of Core, `coe-dsai-tilp/pgdb`'s `src/core/migrations`. |
 | `tests/rbac.sql` | 41 checks: the permission check, grant integrity, and row-level security as each database role. |
-| `tests/run.sh` | Applies the fixture and the migrations to a throwaway PostgreSQL, rolls every migration back, proves the rollback left nothing behind, applies them again, then runs the checks. |
+| `tests/run.sh` | Applies Core and the migrations to a throwaway PostgreSQL, rolls every migration back, proves the rollback left nothing of this repository behind and that Core's rights survived it, applies them again, then runs the checks. |
 | `docs/rbac.md` | Roles, permissions, scopes, and how one check is made. |
 | `docs/db-roles.md` | The three database roles and what each may do. |
 | `docs/handoff.md` | What this layer expects from the other teams, and which review findings belong to them. |
@@ -24,18 +23,26 @@ form the other teams can take without waiting for a merge into `src/`.
 
 ## Run the tests
 
-Needs PostgreSQL server binaries (`initdb`, `pg_ctl`, `psql`). With
-`pgserver` they come with the package:
+Needs PostgreSQL server binaries (`initdb`, `pg_ctl`, `psql`) and a checkout of
+`coe-dsai-tilp/pgdb` beside this repository, because the checks run on Core's own
+migrations and not on a copy of them. With `pgserver` the binaries come with the
+package:
 
     pip install pgserver
+    git clone https://github.com/coe-dsai-tilp/pgdb ../pgdb
     sh tests/run.sh
+
+`CORE_SRC` names another checkout:
+
+    CORE_SRC=/path/to/pgdb sh tests/run.sh
 
 Against a database you already have:
 
     DATABASE_URL=postgresql://user@host/db sh tests/run.sh
 
-Last run: PostgreSQL 16.2, 7 migrations applied, rolled back and applied
-again, 41 checks passed.
+Last run: PostgreSQL 16.16 and 18.7, Core's 18 migrations applied first, 6
+migrations applied, rolled back and applied again, 41 checks passed, and the
+permission functions and their grants still there after the rollback.
 
 ## Status
 

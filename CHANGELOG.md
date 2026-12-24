@@ -4,6 +4,36 @@ All notable changes to this repository. The format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Core is `coe-dsai-tilp/pgdb`, `src/core/migrations`, and it is applied first.
+  `tests/run.sh` reads it from `../pgdb` or from `CORE_SRC`, and the workflow
+  checks it out. `tests/fixture/` is gone: the trimmed copy of Core had become a
+  second schema for the same tables.
+
+### Removed
+
+- `20261221000500_access_check.sql`. The permission functions are Core's now
+  (`20261223190000_access_check.sql` of `pgdb`).
+- The `EXECUTE` grants and revokes on the five permission functions in
+  `20261221000700_db_grants.sql`, and the creation of `commons_worker` with its
+  `USAGE` in `20261221000100_runtime_roles.sql`. Core makes them, and a rollback
+  of this repository must not take them away.
+
+### Fixed
+
+- The checks run on the real Core schema. Each Run in `tests/rbac.sql` carries a
+  revision naming `item-1`, because Core refuses a progress row for an item that
+  is not in the Run's latest revision.
+- `tests/run.sh` fails if a rollback takes Core's permission functions, either
+  role's `EXECUTE` on them, or `commons_worker`'s `USAGE` on the schema.
+- Two rollback lines no longer re-grant what Core withholds:
+  `20261221000100_runtime_roles.sql`'s down no longer gives `commons_app`
+  `CREATE` on schema `public`, and `20261221000700_db_grants.sql`'s down no
+  longer gives it `DELETE` on `app_user`, `consent` or `role_grant`.
+
 ## [0.1.0] - 2026-12-21
 
 First version. Team 1's RBAC layer for the course platform in
