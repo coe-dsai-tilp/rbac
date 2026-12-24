@@ -1,5 +1,5 @@
 -- Checks for the RBAC layer. Every check prints PASS or raises and stops the
--- run. Run by tests/run.sh after the fixture and the migrations are applied.
+-- run. Run by tests/run.sh after Core and the migrations are applied.
 --
 -- The data below is deliberately small: two Orgs, two Courses, three Runs, and
 -- one User per interesting position (learner, other learner, author, org admin,
@@ -44,10 +44,17 @@ INSERT INTO course (id, org_id, code, slug, title) VALUES
   ('a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 'a11', 'course-a', 'Course A'),
   ('b1111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'b11', 'course-b', 'Course B');
 
-INSERT INTO run (id, course_id, org_id, code, name) VALUES
-  ('a1000000-0000-0000-0000-000000000001', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '001', 'Run A1'),
-  ('a1000000-0000-0000-0000-000000000002', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '002', 'Run A2'),
-  ('b1000000-0000-0000-0000-000000000001', 'b1111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '001', 'Run B1');
+-- Each Run carries one revision naming item-1, because Core only accepts a
+-- progress row for an item in the Run's latest revision (pgdb
+-- src/core/migrations/20261211000500_revision_integrity.sql). A Run with no
+-- revision is not data Core would ever hold, so the checks must not build one.
+INSERT INTO run (id, course_id, org_id, code, name, revisions, current_rev) VALUES
+  ('a1000000-0000-0000-0000-000000000001', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '001', 'Run A1',
+   '[{"rev_no": 1, "at": "2026-12-01T00:00:00+05:30", "note": "Initial revision", "item_ids": ["item-1"]}]'::jsonb, 1),
+  ('a1000000-0000-0000-0000-000000000002', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '002', 'Run A2',
+   '[{"rev_no": 1, "at": "2026-12-01T00:00:00+05:30", "note": "Initial revision", "item_ids": ["item-1"]}]'::jsonb, 1),
+  ('b1000000-0000-0000-0000-000000000001', 'b1111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '001', 'Run B1',
+   '[{"rev_no": 1, "at": "2026-12-01T00:00:00+05:30", "note": "Initial revision", "item_ids": ["item-1"]}]'::jsonb, 1);
 
 INSERT INTO app_user (id, oidc_subject, email, legal_name, onboarding_ends_at) VALUES
   ('10000000-0000-0000-0000-000000000001', 'sub-learner',    'learner@example.org',    'Learner',    now() + interval '7 days'),
