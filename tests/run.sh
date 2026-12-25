@@ -165,7 +165,9 @@ echo "  $(grep -c PASS "$log") checks passed"
 exists=$(psql_q -At -c "SELECT count(*) FROM pg_roles WHERE rolname = '$test_role'")
 [ "$exists" = 0 ] || { echo "role $test_role already exists; use a clean test database" >&2; exit 1; }
 if [ -n "$test_password" ]; then
-  psql_q -v test_password="$test_password" -c "CREATE ROLE $test_role LOGIN PASSWORD :'test_password' INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+  psql_q -v test_role="$test_role" -v test_password="$test_password" <<'SQL'
+CREATE ROLE :"test_role" LOGIN PASSWORD :'test_password' INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+SQL
 else
   psql_q -c "CREATE ROLE $test_role LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
 fi
