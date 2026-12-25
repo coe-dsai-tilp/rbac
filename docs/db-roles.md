@@ -11,8 +11,10 @@ behind it.
 | `commons_worker` | the jobs | read every row of the tables its work needs, and write the rows a job produces. No `DELETE`. |
 | `commons_migrator` | the migration runner | own the schema, and the only role that may run DDL. |
 
-`commons_app` and `commons_worker` are created by
-`migrations/20261221000100_runtime_roles.sql`. `commons_migrator` is created by
+`commons_app` and `commons_worker` are created by Core (`coe-dsai-tilp/pgdb`,
+`src/core/migrations`: the baseline and `20261223190000_access_check.sql`).
+`migrations/20261221000100_runtime_roles.sql` only sets their limits: no
+`CREATE` on the schema, and a statement timeout. `commons_migrator` is created by
 an operator, once, outside a migration, because creating a role and handing over
 table ownership needs superuser rights:
 

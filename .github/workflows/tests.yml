@@ -7,9 +7,12 @@ on:
 jobs:
   migrations:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        postgres: ['16', '18']
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: rbac
@@ -25,5 +28,17 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/rbac
     steps:
       - uses: actions/checkout@v4
-      - name: Apply, roll back, re-apply and check
+      # Core is coe-dsai-tilp/pgdb, src/core/migrations. The checks run on the
+      # real Core schema, so a change there that breaks this layer shows up
+      # here. It is checked out at pgdb/ and passed to the script as CORE_SRC;
+      # beside a local clone, tests/run.sh finds it at ../pgdb instead.
+      - uses: actions/checkout@v4
+        with:
+          repository: coe-dsai-tilp/pgdb
+          ref: develop
+          path: pgdb
+      - name: Apply Core, apply, roll back, re-apply and check
+        # The checkout above puts Core at pgdb/ in the workspace, not beside it.
+        env:
+          CORE_SRC: ${{ github.workspace }}/pgdb
         run: sh tests/run.sh

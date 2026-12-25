@@ -10,7 +10,7 @@ that touches the RBAC layer, and where the rest sits.
 | `coe-dsai-tilp/api` (Team 3) | a `pgx` implementation of `authz.Checker` that calls `access_check(user, permission, scope_chain)` | `internal/authz/authz.go` names this as the next step and has no implementation |
 | `coe-dsai-tilp/api` (Team 3) | `GET /users/me/permissions`, built on `user_permissions(user, names)` | the forum cannot start without it (`docs/api-internal.md`) |
 | `coe-dsai-tilp/api` (Team 3) | `src/API/internal.json` and the four internal calls | the forum's service credential allow-list is written against it |
-| `coe-dsai-tilp/pgdb` (Team 4) | the Core tables this layer sits on | the migrations here are additive; the fixture is a stand-in, not the schema |
+| `coe-dsai-tilp/pgdb` (Team 4) | Core, applied before this layer | the migrations here are additive, and `tests/run.sh` reads Core from its `src/core/migrations` |
 | the forum service | nothing new: the role, the permissions and the check now exist | `forum_has` already expects exactly these permission names |
 
 ## Review findings in this layer, now fixed
