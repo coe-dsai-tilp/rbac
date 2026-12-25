@@ -7,8 +7,9 @@
 #   tests/run.sh                     a throwaway cluster (needs initdb, pg_ctl)
 #   DATABASE_URL=… tests/run.sh      an existing, empty database
 #   CORE_SRC=…/pgdb tests/run.sh     another pgdb checkout (default: ../pgdb)
-#   DATABASE_URL mode also needs RBAC_SCOPE_TEST_DATABASE_URL for the real
-#   commons_app test login; optionally set RBAC_SCOPE_TEST_PASSWORD for it.
+# DATABASE_URL mode creates a temporary non-superuser login for the scope checks.
+# Override RBAC_SCOPE_TEST_DATABASE_URL only when the test connection must differ.
+# RBAC_SCOPE_TEST_PASSWORD can set its password; otherwise the runner generates one.
 #
 # Core is coe-dsai-tilp/pgdb, src/core/migrations. It is applied first and whole:
 # its versions are older than 20261221000100, so in one folder with these the
@@ -67,12 +68,34 @@ down() { awk '/^-- migrate:down/{f=1;next} f' "$1"; }
 
 if [ -n "${DATABASE_URL:-}" ]; then
   test_url=${RBAC_SCOPE_TEST_DATABASE_URL:-}
-  [ -n "$test_url" ] || {
-    echo 'DATABASE_URL mode requires RBAC_SCOPE_TEST_DATABASE_URL for the non-superuser test login' >&2
-    exit 1
-  }
+  test_password=${RBAC_SCOPE_TEST_PASSWORD:-}
+  if [ -z "$test_url" ]; then
+    if [ -z "$test_password" ]; then
+      test_password=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+    fi
+    test_url=$(TEST_ROLE="$test_role" TEST_PASSWORD="$test_password" python3 - <<'PY'
+import os
+import sys
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+url = os.environ["DATABASE_URL"]
+parts = urlsplit(url)
+if parts.scheme not in ("postgres", "postgresql"):
+    sys.exit("DATABASE_URL must be a PostgreSQL URI when RBAC_SCOPE_TEST_DATABASE_URL is unset")
+host = parts.netloc.rsplit("@", 1)[-1]
+userinfo = quote(os.environ["TEST_ROLE"], safe="") + ":" + quote(os.environ["TEST_PASSWORD"], safe="")
+query = [
+    (key, value)
+    for key, value in parse_qsl(parts.query, keep_blank_values=True)
+    if key.lower() not in ("user", "password")
+]
+print(urlunsplit((parts.scheme, userinfo + "@" + host, parts.path, urlencode(query, quote_via=quote), parts.fragment)))
+PY
+)
+  fi
 else
   test_url="postgresql:///rbac?host=$tmp"
+  test_password=${RBAC_SCOPE_TEST_PASSWORD:-}
 fi
 
 echo "core ($core_mig)"
@@ -141,8 +164,8 @@ echo "  $(grep -c PASS "$log") checks passed"
 
 exists=$(psql_q -At -c "SELECT count(*) FROM pg_roles WHERE rolname = '$test_role'")
 [ "$exists" = 0 ] || { echo "role $test_role already exists; use a clean test database" >&2; exit 1; }
-if [ -n "${RBAC_SCOPE_TEST_PASSWORD:-}" ]; then
-  psql_q -v test_password="$RBAC_SCOPE_TEST_PASSWORD" -c "CREATE ROLE $test_role LOGIN PASSWORD :'test_password' INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+if [ -n "$test_password" ]; then
+  psql_q -v test_password="$test_password" -c "CREATE ROLE $test_role LOGIN PASSWORD :'test_password' INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
 else
   psql_q -c "CREATE ROLE $test_role LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
 fi
