@@ -52,35 +52,92 @@ CREATE POLICY app_user_update ON app_user FOR UPDATE TO commons_app
   USING (id = core_uid() OR role_has(core_uid(), 'user.correct_identity', NULL, NULL, NULL))
   WITH CHECK (id = core_uid() OR role_has(core_uid(), 'user.correct_identity', NULL, NULL, NULL));
 
--- role_grant: your own grants, or `role.read` at the grant's own scope. A grant
--- is written only by someone who may hand out that role (`role.grant:<role>`)
--- at that scope, and it records them as `granted_by`.
+-- role_grant: your own grants, or `role.read` at the grant's scope. For a
+-- Run grant, its Course and Org are derived by Core's run_scope_has(). For a
+-- Course grant, the Course's Org is looked up here. A grant is written only by
+-- someone who may hand out that role (`role.grant:<role>`) at that scope, and
+-- records them as `granted_by`.
 CREATE POLICY role_grant_select ON role_grant FOR SELECT TO commons_app
   USING (
     user_id = core_uid()
-    OR role_has(core_uid(), 'role.read',
-         CASE WHEN scope_type = 'run'    THEN scope_id END,
-         CASE WHEN scope_type = 'course' THEN scope_id END,
-         CASE WHEN scope_type = 'org'    THEN scope_id END)
+    OR (
+      scope_type = 'run'
+      AND run_scope_has(core_uid(), 'role.read', scope_id)
+    )
+    OR (
+      scope_type = 'course'
+      AND role_has(core_uid(), 'role.read', NULL, scope_id,
+        (SELECT c.org_id FROM course c WHERE c.id = role_grant.scope_id))
+    )
+    OR (
+      scope_type = 'org'
+      AND role_has(core_uid(), 'role.read', NULL, NULL, scope_id)
+    )
+    OR (
+      scope_type = 'platform'
+      AND role_has(core_uid(), 'role.read', NULL, NULL, NULL)
+    )
   );
 CREATE POLICY role_grant_insert ON role_grant FOR INSERT TO commons_app
   WITH CHECK (
     granted_by = core_uid()
-    AND (role_has(core_uid(), 'role.update', NULL, NULL, NULL)
-      OR role_has(core_uid(),
-           'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
-           CASE WHEN scope_type = 'run'    THEN scope_id END,
-           CASE WHEN scope_type = 'course' THEN scope_id END,
-           CASE WHEN scope_type = 'org'    THEN scope_id END))
+    AND (
+      role_has(core_uid(), 'role.update', NULL, NULL, NULL)
+      OR (
+        scope_type = 'run'
+        AND run_scope_has(core_uid(),
+          'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+          scope_id)
+      )
+      OR (
+        scope_type = 'course'
+        AND role_has(core_uid(),
+          'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+          NULL, scope_id,
+          (SELECT c.org_id FROM course c WHERE c.id = role_grant.scope_id))
+      )
+      OR (
+        scope_type = 'org'
+        AND role_has(core_uid(),
+          'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+          NULL, NULL, scope_id)
+      )
+      OR (
+        scope_type = 'platform'
+        AND role_has(core_uid(),
+          'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+          NULL, NULL, NULL)
+      )
+    )
   );
 CREATE POLICY role_grant_update ON role_grant FOR UPDATE TO commons_app
   USING (
     role_has(core_uid(), 'role.update', NULL, NULL, NULL)
-    OR role_has(core_uid(),
-         'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
-         CASE WHEN scope_type = 'run'    THEN scope_id END,
-         CASE WHEN scope_type = 'course' THEN scope_id END,
-         CASE WHEN scope_type = 'org'    THEN scope_id END)
+    OR (
+      scope_type = 'run'
+      AND run_scope_has(core_uid(),
+        'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+        scope_id)
+    )
+    OR (
+      scope_type = 'course'
+      AND role_has(core_uid(),
+        'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+        NULL, scope_id,
+        (SELECT c.org_id FROM course c WHERE c.id = role_grant.scope_id))
+    )
+    OR (
+      scope_type = 'org'
+      AND role_has(core_uid(),
+        'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+        NULL, NULL, scope_id)
+    )
+    OR (
+      scope_type = 'platform'
+      AND role_has(core_uid(),
+        'role.grant:' || (SELECT r.name FROM role r WHERE r.id = role_grant.role_id),
+        NULL, NULL, NULL)
+    )
   )
   WITH CHECK (true);
 
