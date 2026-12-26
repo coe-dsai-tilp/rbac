@@ -1,9 +1,9 @@
 -- Checks for the RBAC layer. Every check prints PASS or raises and stops the
 -- run. Run by tests/run.sh after Core and the migrations are applied.
 --
--- The data below is deliberately small: two Orgs, two Courses, three Runs, and
--- one User per interesting position (learner, other learner, author, org admin,
--- suspended learner, grievance officer, platform admin).
+-- The data below is deliberately small: two Orgs, three Courses, four Runs, and
+-- one User per interesting position (learner, other learner, author, course
+-- moderator, org admin, suspended learner, grievance officer, platform admin).
 
 \set ON_ERROR_STOP on
 
@@ -42,6 +42,7 @@ INSERT INTO org (id, name, kind) VALUES
 
 INSERT INTO course (id, org_id, code, slug, title) VALUES
   ('a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', 'a11', 'course-a', 'Course A'),
+  ('a2222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', 'a22', 'course-a2', 'Course A2'),
   ('b1111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', 'b11', 'course-b', 'Course B');
 
 -- Each Run carries one revision naming item-1, because Core only accepts a
@@ -52,6 +53,8 @@ INSERT INTO run (id, course_id, org_id, code, name, revisions, current_rev) VALU
   ('a1000000-0000-0000-0000-000000000001', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '001', 'Run A1',
    '[{"rev_no": 1, "at": "2026-12-01T00:00:00+05:30", "note": "Initial revision", "item_ids": ["item-1"]}]'::jsonb, 1),
   ('a1000000-0000-0000-0000-000000000002', 'a1111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', '002', 'Run A2',
+   '[{"rev_no": 1, "at": "2026-12-01T00:00:00+05:30", "note": "Initial revision", "item_ids": ["item-1"]}]'::jsonb, 1),
+  ('a1000000-0000-0000-0000-000000000003', 'a2222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111', '001', 'Run A3',
    '[{"rev_no": 1, "at": "2026-12-01T00:00:00+05:30", "note": "Initial revision", "item_ids": ["item-1"]}]'::jsonb, 1),
   ('b1000000-0000-0000-0000-000000000001', 'b1111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222', '001', 'Run B1',
    '[{"rev_no": 1, "at": "2026-12-01T00:00:00+05:30", "note": "Initial revision", "item_ids": ["item-1"]}]'::jsonb, 1);
@@ -64,7 +67,9 @@ INSERT INTO app_user (id, oidc_subject, email, legal_name, onboarding_ends_at) V
   ('10000000-0000-0000-0000-000000000005', 'sub-suspended',  'suspended@example.org',  'Suspended',  now() + interval '7 days'),
   ('10000000-0000-0000-0000-000000000006', 'sub-officer',    'officer@example.org',    'Officer',    now() + interval '7 days'),
   ('10000000-0000-0000-0000-000000000007', 'sub-platform',   'platform@example.org',   'Platform',   now() + interval '7 days'),
-  ('10000000-0000-0000-0000-000000000009', 'sub-throwaway',  'throwaway@example.org',  'Throwaway',  now() + interval '7 days');
+  ('10000000-0000-0000-0000-000000000008', 'sub-coursemod',  'coursemod@example.org',  'Course Mod', now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000009', 'sub-throwaway',  'throwaway@example.org',  'Throwaway',  now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000010', 'sub-grant-target', 'grant-target@example.org', 'Grant Target', now() + interval '7 days');
 
 UPDATE app_user SET status = 'suspended' WHERE id = '10000000-0000-0000-0000-000000000005';
 
@@ -80,7 +85,10 @@ INSERT INTO role_grant (user_id, role_id, scope_type, scope_id) VALUES
   ('10000000-0000-0000-0000-000000000004', (SELECT id FROM role WHERE name = 'org_admin'), 'org',     '11111111-1111-1111-1111-111111111111'),
   ('10000000-0000-0000-0000-000000000005', (SELECT id FROM role WHERE name = 'learner'),  'run',      'a1000000-0000-0000-0000-000000000001'),
   ('10000000-0000-0000-0000-000000000006', (SELECT id FROM role WHERE name = 'grievance_officer'), 'org', '11111111-1111-1111-1111-111111111111'),
-  ('10000000-0000-0000-0000-000000000007', (SELECT id FROM role WHERE name = 'platform_admin'), 'platform', NULL);
+  ('10000000-0000-0000-0000-000000000007', (SELECT id FROM role WHERE name = 'platform_admin'), 'platform', NULL),
+  ('10000000-0000-0000-0000-000000000008', (SELECT id FROM role WHERE name = 'course_moderator'), 'course', 'a1111111-1111-1111-1111-111111111111'),
+  ('10000000-0000-0000-0000-000000000009', (SELECT id FROM role WHERE name = 'learner'), 'run', 'a1000000-0000-0000-0000-000000000003'),
+  ('10000000-0000-0000-0000-000000000009', (SELECT id FROM role WHERE name = 'learner'), 'run', 'b1000000-0000-0000-0000-000000000001');
 
 -- An expired grant: the other learner held `learner` on Run A1 until yesterday.
 INSERT INTO role_grant (user_id, role_id, scope_type, scope_id, valid_from, valid_to) VALUES
@@ -280,7 +288,7 @@ SET LOCAL ROLE commons_app;
 SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000007', true);
 
 SELECT pg_temp.ok('R15 a platform admin with user.read sees every user',
-  (SELECT count(*) FROM app_user) = 8);
+  (SELECT count(*) FROM app_user) = 10);
 
 COMMIT;
 
@@ -291,6 +299,6 @@ SELECT pg_temp.ok('R16 the worker sees every enrolment',
   (SELECT count(*) FROM enrolment) = 3);
 
 SELECT pg_temp.ok('R17 the worker sees every user',
-  (SELECT count(*) FROM app_user) = 8);
+  (SELECT count(*) FROM app_user) = 10);
 
 COMMIT;

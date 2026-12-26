@@ -7,6 +7,9 @@
 #   tests/run.sh                     a throwaway cluster (needs initdb, pg_ctl)
 #   DATABASE_URL=… tests/run.sh      an existing, empty database
 #   CORE_SRC=…/pgdb tests/run.sh     another pgdb checkout (default: ../pgdb)
+# DATABASE_URL mode creates a temporary non-superuser login for the scope checks.
+# Override RBAC_SCOPE_TEST_DATABASE_URL only when the test connection must differ.
+# RBAC_SCOPE_TEST_PASSWORD can set its password; otherwise the runner generates one.
 #
 # Core is coe-dsai-tilp/pgdb, src/core/migrations. It is applied first and whole:
 # its versions are older than 20261221000100, so in one folder with these the
@@ -27,8 +30,15 @@ core_mig=$core/src/core/migrations
 }
 tmp=$(mktemp -d)
 started=
+test_role=rbac_scope_app_test
+test_role_created=
+test_url=
 
 cleanup() {
+  if [ -n "$test_role_created" ]; then
+    psql_q -c "REVOKE commons_app FROM $test_role" >/dev/null 2>&1 || true
+    psql_q -c "DROP ROLE $test_role" >/dev/null 2>&1 || true
+  fi
   [ -n "$started" ] && pg_ctl -D "$tmp/data" -m immediate stop >/dev/null 2>&1
   rm -rf "$tmp"
 }
@@ -55,6 +65,38 @@ fi
 psql_q() { psql -q -v ON_ERROR_STOP=1 -d "$url" "$@"; }
 up()   { awk '/^-- migrate:up/{f=1;next} /^-- migrate:down/{f=0} f' "$1"; }
 down() { awk '/^-- migrate:down/{f=1;next} f' "$1"; }
+
+if [ -n "${DATABASE_URL:-}" ]; then
+  test_url=${RBAC_SCOPE_TEST_DATABASE_URL:-}
+  test_password=${RBAC_SCOPE_TEST_PASSWORD:-}
+  if [ -z "$test_url" ]; then
+    if [ -z "$test_password" ]; then
+      test_password=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+    fi
+    test_url=$(TEST_ROLE="$test_role" TEST_PASSWORD="$test_password" python3 - <<'PY'
+import os
+import sys
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
+url = os.environ["DATABASE_URL"]
+parts = urlsplit(url)
+if parts.scheme not in ("postgres", "postgresql"):
+    sys.exit("DATABASE_URL must be a PostgreSQL URI when RBAC_SCOPE_TEST_DATABASE_URL is unset")
+host = parts.netloc.rsplit("@", 1)[-1]
+userinfo = quote(os.environ["TEST_ROLE"], safe="") + ":" + quote(os.environ["TEST_PASSWORD"], safe="")
+query = [
+    (key, value)
+    for key, value in parse_qsl(parts.query, keep_blank_values=True)
+    if key.lower() not in ("user", "password")
+]
+print(urlunsplit((parts.scheme, userinfo + "@" + host, parts.path, urlencode(query, quote_via=quote), parts.fragment)))
+PY
+)
+  fi
+else
+  test_url="postgresql:///rbac?host=$tmp"
+  test_password=${RBAC_SCOPE_TEST_PASSWORD:-}
+fi
 
 echo "core ($core_mig)"
 for f in "$core_mig"/*.sql; do
@@ -110,7 +152,7 @@ for f in "$root"/migrations/*.sql; do
   up "$f" | psql_q --single-transaction -f -
 done
 
-echo "checks"
+echo "checks under the migration connection"
 log=$tmp/checks.log
 if ! psql_q -f "$here/rbac.sql" >"$log" 2>&1; then
   sed -n 's/^psql:[^ ]* NOTICE:  /  /p' "$log" | tail -3
@@ -120,4 +162,31 @@ fi
 sed -n 's/^psql:[^ ]* NOTICE:  /  /p' "$log"
 echo "  $(grep -c PASS "$log") checks passed"
 
+exists=$(psql_q -At -c "SELECT count(*) FROM pg_roles WHERE rolname = '$test_role'")
+[ "$exists" = 0 ] || { echo "role $test_role already exists; use a clean test database" >&2; exit 1; }
+if [ -n "$test_password" ]; then
+  psql_q -v test_role="$test_role" -v test_password="$test_password" <<'SQL'
+CREATE ROLE :"test_role" LOGIN PASSWORD :'test_password' INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+SQL
+else
+  psql_q -c "CREATE ROLE $test_role LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+fi
+test_role_created=yes
+psql_q -c "GRANT commons_app TO $test_role"
+
+echo "role-grant scope checks as the real non-superuser login ($test_role)"
+app_log=$tmp/role-grant-scope.log
+if [ -n "${DATABASE_URL:-}" ]; then
+  if ! psql -q -v ON_ERROR_STOP=1 -d "$test_url" -f "$here/role_grant_scope_app.sql" >"$app_log" 2>&1; then
+    cat "$app_log"
+    exit 1
+  fi
+else
+  if ! psql -q -v ON_ERROR_STOP=1 -U "$test_role" -d "$test_url" -f "$here/role_grant_scope_app.sql" >"$app_log" 2>&1; then
+    cat "$app_log"
+    exit 1
+  fi
+fi
+sed -n 's/^psql:[^ ]* NOTICE:  /  /p' "$app_log"
+echo "  $(grep -c PASS "$app_log") checks passed"
 echo "OK: $(ls "$root"/migrations/*.sql | wc -l | tr -d ' ') migrations on $(ls "$core_mig"/*.sql | wc -l | tr -d ' ') of Core"
