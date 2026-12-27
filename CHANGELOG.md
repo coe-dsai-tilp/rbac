@@ -16,10 +16,11 @@ and never tagged. Between it and this release the layer stopped carrying its own
 copy of the permission functions and of the worker role, which Core owns, and the
 policies on `role_grant` were fixed to check the whole scope chain.
 
-Verified at this version: `tests/run.sh` with Core at `develop`, 41 checks in
-`tests/rbac.sql` and 20 in `tests/role_grant_scope_app.sql`, every migration
-rolled back and applied again in between, and the permission functions and their
-grants still in place after the rollback. The workflow runs the same script on
+Verified at this version: `tests/run.sh` with Core at `develop` plus
+`coe-dsai-tilp/pgdb#27` (28 migrations), 66 checks in `tests/rbac.sql` and 20 in
+`tests/role_grant_scope_app.sql`, every migration rolled back and applied again
+in between, and the permission functions and their grants still in place after
+the rollback. The workflow runs the same script on
 PostgreSQL 16 and 18, and it was green on both on the commit this branch starts
 from.
 
@@ -51,7 +52,7 @@ from.
   PostgreSQL 16 and 18.
 - `docs/db-roles.md` points at Core for `commons_app` and `commons_worker`, and
   keeps the operator's steps for `commons_migrator`, which Core cannot create.
-- The six migrations apply to Core as it is today, so a Core change that breaks
+- The ten migrations apply to Core as it is today, so a Core change that breaks
   this layer fails here rather than in a copy of the schema.
 
 ### Removed
@@ -68,6 +69,13 @@ from.
 
 ### Fixed
 
+- Everyone with `content.read` could read the enrolments, attempts, progress and
+  certificates of a Run, and change its attempts and progress. That is every
+  learner of the Run, and through `run_auditor` everyone who signs in. Staff now
+  need `run.write` on the Run.
+- An ended grant can no longer be brought back with a later `valid_to`.
+- `org_admin` and `platform_admin` can appoint a `grievance_officer`.
+- `idempotency_key` and `audit_event` have row-level security.
 - The three policies on `role_grant` passed only the grant's own scope to the
   check, so `role.read` held at a Course or an Org did not cover the grants made
   at a Run inside it. A Run grant now goes through `run_scope_has()`, and a
