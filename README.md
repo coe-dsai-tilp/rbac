@@ -17,8 +17,8 @@ read before you change a policy.
 | Path | What it is |
 |---|---|
 | `VERSION` | the version of this layer |
-| `migrations/` | Six dbmate migrations, in the format of `commons/docs/conduct-migrations.md`. They apply on top of Core, `coe-dsai-tilp/pgdb`'s `src/core/migrations`, and do not apply without it. |
-| `tests/rbac.sql` | 41 checks: the permission check, grant integrity, and row-level security as each database role. |
+| `migrations/` | Ten dbmate migrations, in the format of `commons/docs/conduct-migrations.md`. They apply on top of Core, `coe-dsai-tilp/pgdb`'s `src/core/migrations`, and do not apply without it. |
+| `tests/rbac.sql` | 66 checks: the permission check, grant integrity, and row-level security as each database role. |
 | `tests/role_grant_scope_app.sql` | 20 checks on the `role_grant` policies, made by a real non-superuser login that is only a member of `commons_app`. |
 | `tests/run.sh` | Applies Core and the migrations to a throwaway PostgreSQL, rolls every migration back, proves the rollback left nothing of this repository behind and that Core's rights survived it, applies them again, then runs both sets of checks. |
 | `docs/rbac.md` | Roles, permissions, scopes, and how one check is made. |
@@ -54,18 +54,19 @@ Against a database you already have:
     DATABASE_URL=postgresql://user@host/db sh tests/run.sh
 
 The run prints one line per check and ends with
-`OK: 6 migrations on <n> of Core`.
+`OK: 10 migrations on <n> of Core`.
 
-Last run, at 1.0.0: PostgreSQL 16.2 with Core at `develop` (25 migrations), the
-six migrations applied, rolled back and applied again, the rollback clean, Core's
-five permission functions and both roles' `EXECUTE` on them still in place, 41
-checks and 20 checks passed. The workflow ran the same script green on PostgreSQL
-16 and 18 on the commit this branch starts from.
+Last run, at 1.0.0: PostgreSQL 16.2 with Core at `develop` plus
+`coe-dsai-tilp/pgdb#27` (28 migrations), the ten migrations applied, rolled back
+and applied again, the rollback clean, Core's five permission functions and both
+roles' `EXECUTE` on them still in place, 66 checks and 20 checks passed. The
+workflow ran the same script green on PostgreSQL 16 and 18 on the commit this
+branch starts from.
 
 ## Apply it
 
 1. Apply Core first, whole: `pgdb/src/core/migrations`.
-2. Apply the six files in `migrations/` in filename order, as the schema owner.
+2. Apply the ten files in `migrations/` in filename order, as the schema owner.
    `20261221000500` is missing on purpose; that migration was removed when the
    permission functions moved into Core.
 3. Make sure the API sets `commons.user_id` in each transaction. Until it does,
@@ -78,11 +79,13 @@ as and what a rollback has to leave behind.
 
 Every row-level policy is in `migrations/20261221000600_rls_core.sql`, on
 `app_user`, `role_grant`, `user_org_verification`, `consent`, `notice`,
-`enrolment`, `progress`, `attempt` and `certificate`. The application role is
-subject to them and the worker role is not, and a row that belongs to a parent
-(`progress`, `attempt`, `certificate`) is visible exactly when its parent is. The
-rules in prose are in `docs/rbac.md`; the grant rules, the scope chain and the
-permission check itself are Core's, in `pgdb`.
+`enrolment`, `progress`, `attempt` and `certificate`, and in
+`migrations/20261227100300_rls_audit_and_keys.sql`, on `idempotency_key` and
+`audit_event`. The application role is subject to them and the worker role is
+not, and a row that belongs to a parent (`progress`, `attempt`, `certificate`) is
+visible exactly when its parent is. The rules in prose are in `docs/rbac.md`; the
+grant rules, the scope chain and the permission check itself are Core's, in
+`pgdb`.
 
 ## Status
 

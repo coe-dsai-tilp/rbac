@@ -15,7 +15,7 @@ It is the authorization half of the platform. The catalogue, the learning tables
 and the identity tables belong to Core; what may be read or written in them, and
 by whom, is here.
 
-Six migrations, two test files, the runner, and the documents under `docs/`.
+Ten migrations, two test files, the runner, and the documents under `docs/`.
 Nothing here is a service: there is no process to start and no endpoint to call.
 
 ## Where it sits
@@ -42,7 +42,7 @@ it uses (`awk` over the two markers); any runner that does the same works.
    older than `20261221000100`, and `20261221000600_rls_core.sql` calls the
    permission functions that `20261223190000_access_check.sql` creates, so
    applying this repository first or interleaved fails.
-2. Apply the six files here in filename order:
+2. Apply the ten files here in filename order:
 
    ```
    migrations/20261221000100_runtime_roles.sql
@@ -51,6 +51,10 @@ it uses (`awk` over the two markers); any runner that does the same works.
    migrations/20261221000400_seed_forum_roles.sql
    migrations/20261221000600_rls_core.sql
    migrations/20261221000700_db_grants.sql
+   migrations/20261227100000_enrolment_staff_only.sql
+   migrations/20261227100100_ended_grants_stay_ended.sql
+   migrations/20261227100200_grant_grievance_officer.sql
+   migrations/20261227100300_rls_audit_and_keys.sql
    ```
 
    `000500` is absent on purpose: `20261221000500_access_check.sql` was removed
@@ -59,11 +63,12 @@ it uses (`awk` over the two markers); any runner that does the same works.
    `commons_migrator` and gives the statements that create it, because creating a
    role and reassigning table ownership needs superuser rights and cannot happen
    inside a migration. The API and the workers never connect as it.
-4. The row-level policies are live the moment `20261221000600` commits. Until the
-   API sets `commons.user_id` in each transaction, `commons_app` sees no rows of
-   `app_user`, `role_grant`, `user_org_verification`, `consent`, `notice`,
-   `enrolment`, `progress`, `attempt` or `certificate`. Sequence the API change
-   with this migration.
+4. The row-level policies are live the moment `20261221000600` and
+   `20261227100300` commit. Until the API sets `commons.user_id` in each
+   transaction, `commons_app` sees no rows of `app_user`, `role_grant`,
+   `user_org_verification`, `consent`, `notice`, `enrolment`, `progress`,
+   `attempt`, `certificate`, `idempotency_key` or `audit_event`. Sequence the API
+   change with these migrations.
 
 Rollback is the `down` of each file, in reverse order. A rollback must leave
 nothing of this repository behind and must leave Core's rights exactly as Core
@@ -83,14 +88,14 @@ database you already have instead of a throwaway cluster; it creates a temporary
 non-superuser login there and drops it at the end, and it refuses to run if a
 role with that login's name already exists.
 
-What the script does, in order: applies Core, applies the six migrations, rolls
+What the script does, in order: applies Core, applies the ten migrations, rolls
 every one of them back, proves the rollback left no policy, function or index
 behind and that Core's functions, their `EXECUTE` grants and
 `commons_worker`'s `USAGE` survived, applies them again, runs `tests/rbac.sql`
-(41 checks) under the migration connection, then creates the least-privilege
+(66 checks) under the migration connection, then creates the least-privilege
 login, connects as it, and runs `tests/role_grant_scope_app.sql` (20 checks). It
 prints one line per check, the two counts, and
-`OK: 6 migrations on <n> of Core`.
+`OK: 10 migrations on <n> of Core`.
 
 The workflow `.github/workflows/tests.yml` runs the same script on PostgreSQL 16
 and 18, with `pgdb` at `develop` checked out into the workspace. It runs on every
@@ -160,7 +165,9 @@ push and every pull request.
 
 All of them are in `migrations/20261221000600_rls_core.sql`, one `CREATE POLICY`
 per table and per operation, named `<table>_<operation>` for the application role
-and `<table>_worker` for the worker. The rules in prose, table by table, are in
-`docs/rbac.md`. The roles and their limits are in `docs/db-roles.md`. What the
-other teams take from here, and which review findings are not ours, are in
-`docs/handoff.md`.
+and `<table>_worker` for the worker, and in
+`migrations/20261227100300_rls_audit_and_keys.sql`, which adds the two tables
+that had no policy before 1.0.0, `idempotency_key` and `audit_event`. The rules
+in prose, table by table, are in `docs/rbac.md`. The roles and their limits are
+in `docs/db-roles.md`. What the other teams take from here, and which review
+findings are not ours, are in `docs/handoff.md`.
