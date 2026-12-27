@@ -24,6 +24,13 @@ All notable changes to this repository. The format is
 
 ### Fixed
 
+- Everyone with `content.read` could read the enrolments, attempts, progress and
+  certificates of a Run, and change its attempts and progress. That is every
+  learner of the Run, and through `run_auditor` everyone who signs in. Staff now
+  need `run.write` on the Run.
+- An ended grant can no longer be brought back with a later `valid_to`.
+- `org_admin` and `platform_admin` can appoint a `grievance_officer`.
+- `idempotency_key` and `audit_event` have row-level security.
 - The checks run on the real Core schema. Each Run in `tests/rbac.sql` carries a
   revision naming `item-1`, because Core refuses a progress row for an item that
   is not in the Run's latest revision.

@@ -38,8 +38,8 @@ repository seeds it and adds what the forum needs:
 | `author` | run, course, org | `post.read`, `note.create` |
 | `course_moderator` | run, course, org | `post.read`, `note.create` |
 | `forum_moderator` | run, course, org | `post.read`, `post.create`, `post.moderate`, `report.handle`, `infraction.record` |
-| `org_admin` | org | `post.read`, `note.create` (it holds everything `course_moderator` holds) |
-| `platform_admin` | platform | `note.create`, `note.read`, `infraction.record` |
+| `org_admin` | org | `post.read`, `note.create`, `role.grant:grievance_officer` (it holds everything `course_moderator` holds) |
+| `platform_admin` | platform | `note.create`, `note.read`, `infraction.record`, `role.grant:grievance_officer` |
 
 `grievance_officer` is the role the forum needs to give a grievance a human
 owner. Under the IT Rules that workflow is a legal duty, and until this role
@@ -104,8 +104,8 @@ suspended User gets no rows: the empty list with the suspended mark that
   force, and a "removed" user keeps the permission.
 - A grant's user, role, scope, `granted_by` and `valid_from` never change after
   it is written.
-- An ended grant is never reopened. Grant again instead, so the audit trail
-  shows both the end and the new grant.
+- An ended grant is never reopened, also not by a later `valid_to`. Grant again
+  instead, so the audit trail shows both the end and the new grant.
 - Nothing deletes a grant. Both runtime roles are refused `DELETE`.
 
 ## What row-level security covers
@@ -120,8 +120,10 @@ subject to the policies and the worker role exempt:
 | `user_org_verification` | own rows |
 | `consent` | own rows, or every row with `consent.read` |
 | `notice` | own rows. Notices are written by the notice job, so the application role reads and never writes |
-| `enrolment` | own rows, or the rows of a Run the caller works on |
+| `enrolment` | own rows, or the rows of a Run where the caller has `run.write`. Not `content.read`: everyone gets that at sign-in |
 | `progress`, `attempt`, `certificate` | rows whose enrolment is visible |
+| `idempotency_key` | own rows |
+| `audit_event` | rows inside the scope of their `audit.read`. Everyone may add one, as themselves or as the system |
 
 Writing follows the same shape: a User enrols themselves, and only staff with
 `run.write` on the Run enrol or change somebody else. A grant is written only
@@ -142,7 +144,7 @@ Two limits are deliberate:
 
 ## Tests
 
-`tests/rbac.sql` runs 41 checks against a real PostgreSQL:
+`tests/rbac.sql` runs 66 checks against a real PostgreSQL:
 
 - the check itself: own Run, another Run, a Course grant covering its Run, an
   Org grant not reaching another Org or platform, an expired grant, a
@@ -151,5 +153,8 @@ Two limits are deliberate:
 - `GET /users/me/permissions`, including the empty list for a suspended User;
 - grant integrity: a duplicate open grant, ending one and granting again,
   reopening an ended grant, moving a grant to another role;
+- a User with only `run_auditor`, the role everyone gets at sign-in, and two
+  learners in the same Run;
+- who reads the audit log, and who appoints a grievance officer;
 - row-level security as the application role and as the worker: what each one
   sees, and the writes each is refused.
