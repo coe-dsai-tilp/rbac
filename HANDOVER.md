@@ -41,7 +41,10 @@ it uses (`awk` over the two markers); any runner that does the same works.
 1. Apply Core first, whole, from `pgdb/src/core/migrations`. Its versions are
    older than `20261221000100`, and `20261221000600_rls_core.sql` calls the
    permission functions that `20261223190000_access_check.sql` creates, so
-   applying this repository first or interleaved fails.
+   applying this repository first or interleaved fails. It must include
+   `coe-dsai-tilp/pgdb#27`: the audit and idempotency policies depend on it, and
+   on a Core without it `audit_event` is readable in full by naming a monthly
+   partition, because the policy is on the parent table only.
 2. Apply the ten files here in filename order:
 
    ```
