@@ -65,7 +65,10 @@ branch starts from.
 
 ## Apply it
 
-1. Apply Core first, whole: `pgdb/src/core/migrations`.
+1. Apply Core first, whole: `pgdb/src/core/migrations`. The audit and
+   idempotency policies depend on `coe-dsai-tilp/pgdb#27`: on a Core without it,
+   `audit_event` is still readable in full by naming a monthly partition, because
+   the policy is on the parent table only.
 2. Apply the ten files in `migrations/` in filename order, as the schema owner.
    `20261221000500` is missing on purpose; that migration was removed when the
    permission functions moved into Core.
