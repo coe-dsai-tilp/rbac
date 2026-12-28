@@ -13,8 +13,8 @@ form the other teams can take without waiting for a merge into `src/`.
 
 | Path | What it is |
 |---|---|
-| `migrations/` | Six dbmate migrations, in the format of `commons/docs/conduct-migrations.md`. They apply on top of Core, `coe-dsai-tilp/pgdb`'s `src/core/migrations`. |
-| `tests/rbac.sql` | 41 checks: the permission check, grant integrity, and row-level security as each database role. |
+| `migrations/` | Ten dbmate migrations, in the format of `commons/docs/conduct-migrations.md`. They apply on top of Core, `coe-dsai-tilp/pgdb`'s `src/core/migrations`. |
+| `tests/rbac.sql` | 66 checks: the permission check, grant integrity, and row-level security as each database role. |
 | `tests/run.sh` | Applies Core and the migrations to a throwaway PostgreSQL, rolls every migration back, proves the rollback left nothing of this repository behind and that Core's rights survived it, applies them again, then runs the checks. |
 | `docs/rbac.md` | Roles, permissions, scopes, and how one check is made. |
 | `docs/db-roles.md` | The three database roles and what each may do. |
@@ -40,8 +40,8 @@ Against a database you already have:
 
     DATABASE_URL=postgresql://user@host/db sh tests/run.sh
 
-Last run: PostgreSQL 16.16 and 18.7, Core's 18 migrations applied first, 6
-migrations applied, rolled back and applied again, 41 checks passed, and the
+Last run: PostgreSQL 16.16 and 18.7, Core's 27 migrations applied first, 10
+migrations applied, rolled back and applied again, 66 checks passed, and the
 permission functions and their grants still there after the rollback.
 
 ## Status

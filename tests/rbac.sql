@@ -302,3 +302,208 @@ SELECT pg_temp.ok('R17 the worker sees every user',
   (SELECT count(*) FROM app_user) = 10);
 
 COMMIT;
+
+-- ---------------------------------------------------------------------------
+-- a User with only the role that everyone gets at sign-in
+-- ---------------------------------------------------------------------------
+
+INSERT INTO app_user (id, oidc_subject, email, legal_name, onboarding_ends_at) VALUES
+  ('10000000-0000-0000-0000-000000000011', 'sub-stranger',     'stranger@example.org',     'Stranger',      now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000012', 'sub-org-auditor',  'org-auditor@example.org',  'Org Auditor',   now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000013', 'sub-run-auditor',  'run-auditor@example.org',  'Run Auditor',   now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000014', 'sub-all-auditor',  'all-auditor@example.org',  'All Auditor',   now() + interval '7 days'),
+  ('10000000-0000-0000-0000-000000000015', 'sub-crs-auditor',  'crs-auditor@example.org',  'Crs Auditor',   now() + interval '7 days');
+
+INSERT INTO role_grant (user_id, role_id, scope_type, scope_id)
+SELECT v.user_id::uuid, r.id, v.scope_type, v.scope_id::uuid
+  FROM (VALUES
+    ('10000000-0000-0000-0000-000000000002', 'run_auditor', 'platform', NULL),
+    ('10000000-0000-0000-0000-000000000011', 'run_auditor', 'platform', NULL),
+    ('10000000-0000-0000-0000-000000000012', 'log_auditor', 'org',      '11111111-1111-1111-1111-111111111111'),
+    ('10000000-0000-0000-0000-000000000013', 'log_auditor', 'run',      'b1000000-0000-0000-0000-000000000001'),
+    ('10000000-0000-0000-0000-000000000014', 'log_auditor', 'platform', NULL),
+    ('10000000-0000-0000-0000-000000000015', 'log_auditor', 'course',   'b1111111-1111-1111-1111-111111111111')
+  ) AS v (user_id, role, scope_type, scope_id)
+  JOIN role r ON r.name = v.role;
+
+INSERT INTO attempt (enrolment_id, item_id, rev_no, score)
+  VALUES ('e1000000-0000-0000-0000-000000000001', 'item-1', 1, 90);
+INSERT INTO certificate (enrolment_id, serial, signature, storage_key)
+  VALUES ('e1000000-0000-0000-0000-000000000001', 'serial-1', 'signature', 'key');
+INSERT INTO idempotency_key (user_id, key, request_sha256) VALUES
+  ('10000000-0000-0000-0000-000000000001', '70000000-0000-0000-0000-000000000001', 'x'),
+  ('10000000-0000-0000-0000-000000000011', '70000000-0000-0000-0000-000000000002', 'x');
+
+-- One event in Org A, one in the Run of Org B, one of the platform.
+DO $$ BEGIN PERFORM set_config('rbac.before', (SELECT count(*) FROM audit_event)::text, false); END $$;
+INSERT INTO audit_event (actor_user_id, action, object_type, object_id, org_id, run_id) VALUES
+  ('10000000-0000-0000-0000-000000000001', 'run.create', 'run', 'a1000000-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', NULL),
+  ('10000000-0000-0000-0000-000000000001', 'run.create', 'run', 'a1000000-0000-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222', 'b1000000-0000-0000-0000-000000000001'),
+  ('10000000-0000-0000-0000-000000000001', 'run.create', 'run', 'a1000000-0000-0000-0000-000000000001', NULL, NULL);
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000011', true);
+
+SELECT pg_temp.ok('S1 everyone''s first role shows no enrolment, progress, attempt or certificate',
+  (SELECT count(*) FROM enrolment) + (SELECT count(*) FROM progress)
+  + (SELECT count(*) FROM attempt) + (SELECT count(*) FROM certificate) = 0);
+
+UPDATE attempt SET score = 0;
+UPDATE progress SET state = 'not_started';
+
+SELECT pg_temp.refused('S2 and cannot add progress for somebody else',
+  $q$INSERT INTO progress (enrolment_id, item_id, state)
+     VALUES ('e1000000-0000-0000-0000-000000000003', 'item-1', 'done')$q$, '23514');
+
+SELECT pg_temp.ok('S3 a User sees only their own saved answers',
+  (SELECT count(*) FROM idempotency_key) = 1);
+SELECT pg_temp.refused('S4 and cannot save one for somebody else',
+  $q$INSERT INTO idempotency_key (user_id, key, request_sha256)
+     VALUES ('10000000-0000-0000-0000-000000000001', '70000000-0000-0000-0000-000000000003', 'x')$q$, '42501');
+DELETE FROM idempotency_key;
+
+SELECT pg_temp.ok('S5 without audit.read nobody reads the audit log',
+  (SELECT count(*) FROM audit_event) = 0);
+INSERT INTO audit_event (actor_user_id, action, object_type, object_id)
+  VALUES (core_uid(), 'run.create', 'run', 'a1000000-0000-0000-0000-000000000001');
+
+COMMIT;
+
+SELECT pg_temp.ok('S6 the changes of the stranger reached nobody',
+  (SELECT score = 90 FROM attempt) AND (SELECT bool_and(state = 'done') FROM progress)
+  AND (SELECT count(*) FROM idempotency_key) = 1);
+SELECT pg_temp.ok('S7 but every request can write an audit event',
+  (SELECT count(*) FROM audit_event) = current_setting('rbac.before')::int + 4);
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000002', true);
+SELECT pg_temp.ok('S8 a learner with that role still sees only their own rows',
+  (SELECT count(*) = 1 AND bool_and(user_id = core_uid()) FROM enrolment)
+  AND (SELECT count(*) FROM progress) = 1 AND (SELECT count(*) FROM attempt) = 0
+  AND (SELECT count(*) FROM certificate) = 0);
+COMMIT;
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000008', true);
+SELECT pg_temp.ok('S9 a course moderator still sees the learners of their Course',
+  (SELECT count(*) FROM enrolment) = 2 AND (SELECT count(*) FROM progress) = 2);
+COMMIT;
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000012', true);
+SELECT pg_temp.ok('S10 an Org''s auditor reads that Org''s events only',
+  (SELECT count(*) > 0 AND bool_and(org_id IS NOT DISTINCT FROM '11111111-1111-1111-1111-111111111111') FROM audit_event));
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000013', true);
+SELECT pg_temp.ok('S11 a Run''s auditor reads that Run''s events only',
+  (SELECT count(*) > 0 AND bool_and(run_id IS NOT DISTINCT FROM 'b1000000-0000-0000-0000-000000000001') FROM audit_event));
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000015', true);
+SELECT pg_temp.ok('S12 a Course''s auditor reads the events of its Runs only',
+  (SELECT count(*) > 0 AND bool_and(run_id IS NOT DISTINCT FROM 'b1000000-0000-0000-0000-000000000001') FROM audit_event));
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000014', true);
+SELECT pg_temp.ok('S13 a platform auditor reads every event',
+  (SELECT count(*) FROM audit_event) = current_setting('rbac.before')::int + 4);
+COMMIT;
+
+-- Two learners in the same Run, and the staff of their Course. Rolled back, so the
+-- later checks keep their data.
+BEGIN;
+INSERT INTO enrolment (user_id, run_id, source) VALUES
+  ('10000000-0000-0000-0000-000000000002', 'a1000000-0000-0000-0000-000000000001', 'self'),
+  ('10000000-0000-0000-0000-000000000010', 'a1000000-0000-0000-0000-000000000003', 'self');
+INSERT INTO role_grant (user_id, role_id, scope_type, scope_id)
+  VALUES ('10000000-0000-0000-0000-000000000002', (SELECT id FROM role WHERE name = 'learner'),
+          'run', 'a1000000-0000-0000-0000-000000000001');
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000002', true);
+SELECT pg_temp.ok('S14 a learner does not see the others in the same Run',
+  (SELECT count(*) = 2 AND bool_and(user_id = core_uid()) FROM enrolment)
+  AND (SELECT count(*) FROM attempt) = 0);
+DO $$
+DECLARE
+  n bigint;
+BEGIN
+  UPDATE progress SET state = 'in_progress';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  PERFORM pg_temp.ok('S15 and changes only their own progress', n = 1);
+END $$;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000003', true);
+DO $$
+DECLARE
+  n bigint;
+  m bigint;
+BEGIN
+  UPDATE progress SET state = 'done';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  UPDATE attempt SET score = 80;
+  GET DIAGNOSTICS m = ROW_COUNT;
+  PERFORM pg_temp.ok('S16 staff change progress and attempts in their Course, and see no other Course',
+    n = 2 AND m = 1
+    AND NOT EXISTS (SELECT 1 FROM enrolment WHERE run_id = 'a1000000-0000-0000-0000-000000000003'));
+END $$;
+SELECT set_config('commons.user_id', '', true);
+INSERT INTO audit_event (action) VALUES ('audit.search');
+SELECT pg_temp.ok('S17 an event without a caller is accepted', true);
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000002', true);
+SELECT pg_temp.refused('S18 nobody writes an event in the name of somebody else',
+  $q$INSERT INTO audit_event (action, actor_user_id)
+     VALUES ('user.login', '10000000-0000-0000-0000-000000000001')$q$, '42501');
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- ended grants, and who appoints a grievance officer
+-- ---------------------------------------------------------------------------
+
+SELECT pg_temp.refused('G5 an ended grant cannot get a later end',
+  $q$UPDATE role_grant SET valid_to = now() + interval '1 year' WHERE id = '90000000-0000-0000-0000-000000000001'$q$,
+  '23514');
+
+INSERT INTO role_grant (id, user_id, role_id, scope_type, scope_id, valid_from, valid_to)
+  VALUES ('90000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000011',
+          (SELECT id FROM role WHERE name = 'learner'), 'run', 'a1000000-0000-0000-0000-000000000001',
+          now() + interval '1 day', now() + interval '2 days');
+UPDATE role_grant SET valid_to = now() + interval '3 days' WHERE id = '90000000-0000-0000-0000-000000000002';
+SELECT pg_temp.ok('G6 the end of a grant that has not ended can move',
+  (SELECT valid_to > now() + interval '2 days'
+     FROM role_grant WHERE id = '90000000-0000-0000-0000-000000000002'));
+UPDATE role_grant SET valid_to = valid_from WHERE id = '90000000-0000-0000-0000-000000000002';
+SELECT pg_temp.refused('G7 a grant ended before it started stays ended',
+  $q$UPDATE role_grant SET valid_to = valid_from + interval '1 day' WHERE id = '90000000-0000-0000-0000-000000000002'$q$,
+  '23514');
+
+INSERT INTO role_grant (id, user_id, role_id, scope_type, scope_id, valid_to)
+  VALUES ('90000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000011',
+          (SELECT id FROM role WHERE name = 'learner'), 'run', 'a1000000-0000-0000-0000-000000000003',
+          now() + interval '1 day');
+-- The transaction began before the grant ended, so now() is still earlier.
+BEGIN;
+UPDATE role_grant SET valid_to = clock_timestamp() WHERE id = '90000000-0000-0000-0000-000000000003';
+SELECT pg_temp.refused('G10 a grant that ended during the transaction stays ended',
+  $q$UPDATE role_grant SET valid_to = now() + interval '1 year' WHERE id = '90000000-0000-0000-0000-000000000003'$q$,
+  '23514');
+ROLLBACK;
+
+SELECT pg_temp.refused('G11 an end that is still to come cannot be removed',
+  $q$UPDATE role_grant SET valid_to = NULL WHERE id = '90000000-0000-0000-0000-000000000003'$q$,
+  '23514');
+
+BEGIN;
+SET LOCAL ROLE commons_app;
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000004', true);
+INSERT INTO role_grant (user_id, role_id, scope_type, scope_id, granted_by)
+  VALUES ('10000000-0000-0000-0000-000000000008', (SELECT id FROM role WHERE name = 'grievance_officer'),
+          'org', '11111111-1111-1111-1111-111111111111', core_uid());
+SELECT pg_temp.refused('G8 an Org admin appoints a grievance officer in their Org, not on the platform',
+  $q$INSERT INTO role_grant (user_id, role_id, scope_type, granted_by)
+     VALUES ('10000000-0000-0000-0000-000000000008', (SELECT id FROM role WHERE name = 'grievance_officer'),
+             'platform', core_uid())$q$, '42501');
+SELECT set_config('commons.user_id', '10000000-0000-0000-0000-000000000007', true);
+INSERT INTO role_grant (user_id, role_id, scope_type, granted_by)
+  VALUES ('10000000-0000-0000-0000-000000000003', (SELECT id FROM role WHERE name = 'grievance_officer'),
+          'platform', core_uid());
+SELECT pg_temp.ok('G9 a platform admin appoints one on the platform',
+  access_check(core_uid(), 'role.grant:grievance_officer', '[{"type":"platform"}]'::jsonb));
+COMMIT;

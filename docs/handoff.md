@@ -20,7 +20,8 @@ that touches the RBAC layer, and where the rest sits.
    `GET /users/me/permissions`. The first three are here; the call is Team 3's.
 2. **Core had no row-level security while the forum had six tables of it.**
    Now on `app_user`, `role_grant`, `user_org_verification`, `consent`, `notice`,
-   `enrolment`, `progress`, `attempt` and `certificate`.
+   `enrolment`, `progress`, `attempt`, `certificate`, `idempotency_key` and
+   `audit_event`.
 3. **One database role for the API and the workers.** Now three, with the
    application role unable to delete or to run DDL.
 4. **Duplicate role grants were allowed.** A partial unique index on open

@@ -7,7 +7,7 @@ behind it.
 
 | Role | Who uses it | May |
 |---|---|---|
-| `commons_app` | the API | read and write the rows a request may touch, subject to row-level security. No `DELETE`, no DDL. |
+| `commons_app` | the API | read and write the rows a request may touch, subject to row-level security. No `DELETE` on a person's records, no DDL. |
 | `commons_worker` | the jobs | read every row of the tables its work needs, and write the rows a job produces. No `DELETE`. |
 | `commons_migrator` | the migration runner | own the schema, and the only role that may run DDL. |
 
@@ -58,3 +58,5 @@ is recorded here and in `docs/updates/`.
   policy. Those are not personal data. Settings that change behaviour
   (`onboarding_window`, the reserved-slug list) are gated in the API by
   `setting.update`.
+- It reaches the audit log only through `audit_event`, where the policy is. Core
+  takes away its rights on the monthly partitions.

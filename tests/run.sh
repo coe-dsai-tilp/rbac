@@ -103,14 +103,30 @@ for f in "$core_mig"/*.sql; do
   up "$f" | psql_q --single-transaction -f -
 done
 
+# What a migration here can change: policies, row-level security, functions and
+# who may give a role.
+state() {
+  psql -At -d "$url" -c "
+    SELECT tablename, policyname, cmd, roles, qual, with_check FROM pg_policies ORDER BY 1, 2" -c "
+    SELECT relname FROM pg_class WHERE relrowsecurity ORDER BY 1" -c "
+    SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1, 2" -c "
+    SELECT r.name, p FROM role r, jsonb_array_elements_text(r.permissions) p WHERE p LIKE 'role.grant:%' ORDER BY 1, 2"
+}
+
 echo "apply"
 for f in "$root"/migrations/*.sql; do
+  state >"$tmp/$(basename "$f").before"
   up "$f" | psql_q --single-transaction -f -
 done
 
 echo "roll back"
 for f in $(ls -r "$root"/migrations/*.sql); do
   down "$f" | psql_q --single-transaction -f -
+  state >"$tmp/after"
+  diff "$tmp/$(basename "$f").before" "$tmp/after" >&2 || {
+    echo "the rollback of $(basename "$f") is not complete" >&2
+    exit 1
+  }
 done
 
 left=$(psql -At -d "$url" -c "
@@ -118,7 +134,7 @@ left=$(psql -At -d "$url" -c "
    WHERE schemaname = 'public'
      AND tablename IN ('app_user', 'role_grant', 'enrolment', 'progress',
                        'attempt', 'certificate', 'notice', 'consent',
-                       'user_org_verification')")
+                       'user_org_verification', 'audit_event', 'idempotency_key')")
 [ "$left" = 0 ] || { echo "rollback left $left row-level policies" >&2; exit 1; }
 left=$(psql -At -d "$url" -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname IN ('role_permissions_valid', 'role_grant_append_only',
